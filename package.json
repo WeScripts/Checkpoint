@@ -4,6 +4,17 @@
   "version": "1.0.0",
   "description": "Two-way human-in-the-loop approval and gate inbox for AI coding agents with long-poll/SSE resume and optional Relay integration.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WeScripts/Checkpoint.git"
+  },
+  "homepage": "https://github.com/WeScripts/Checkpoint#readme",
+  "bugs": {
+    "url": "https://github.com/WeScripts/Checkpoint/issues"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "keywords": [
     "ai-agents",
     "human-in-the-loop",

@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
+  Command,
   History,
   Inbox,
   Moon,
@@ -14,6 +15,8 @@ import {
 import type { CheckpointTab } from './types';
 import { useGateStream } from './hooks/useGateStream';
 import { RISK_META } from './lib/status';
+import { buildGatesMarkdown, triggerDownload } from './lib/gateClient';
+import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { GateCard } from './features/inbox/GateCard';
 import { ApiTokenModal } from './features/auth/ApiTokenModal';
 
@@ -53,6 +56,7 @@ export default function App() {
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   );
   const [focusedIdx, setFocusedIdx] = useState(-1);
+  const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
     const onHash = () => setTab(parseTabFromHash());
@@ -104,6 +108,11 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (tab !== 'inbox' || pendingGates.length === 0) return;
@@ -121,6 +130,24 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [decideGate, focusedIdx, pendingGates, tab]);
+
+  const commandItems: CommandItem[] = [
+    { id: 'tab-inbox', label: 'Go to Pending Inbox', hint: '#/inbox', onSelect: () => navigateTab('inbox') },
+    { id: 'tab-history', label: 'Go to Audit History', hint: '#/history', onSelect: () => navigateTab('history') },
+    { id: 'tab-prompt', label: 'Go to Gate Prompt', hint: '#/prompt', onSelect: () => navigateTab('prompt') },
+    { id: 'tab-api', label: 'Go to API Guide', hint: '#/api', onSelect: () => navigateTab('api') },
+    {
+      id: 'toggle-theme',
+      label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+      onSelect: toggleTheme,
+    },
+    {
+      id: 'export-md',
+      label: `Export Audit Markdown (${gates.length})`,
+      onSelect: () =>
+        triggerDownload('checkpoint-audit.md', buildGatesMarkdown(gates), 'text/markdown;charset=utf-8'),
+    },
+  ];
 
   return (
     <div className="min-h-screen w-full overflow-x-hidden bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -173,6 +200,16 @@ export default function App() {
           </nav>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              title="Command Palette (Cmd/Ctrl+K)"
+              className="hidden items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-100 sm:inline-flex dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              <Command className="h-3.5 w-3.5" />
+              <span>Cmd+K</span>
+            </button>
+
             <button
               type="button"
               onClick={() => void toggleNotifications()}
@@ -272,6 +309,12 @@ export default function App() {
           {tab === 'api' && <ApiGuidePanel onSimulateGate={submitGate} />}
         </Suspense>
       </main>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        items={commandItems}
+      />
 
       <ApiTokenModal
         open={authRequired}
