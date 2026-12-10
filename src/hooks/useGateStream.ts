@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { CreateGateInput, Gate, ResolveGateInput } from '../types';
 import {
+  bulkResolveGates,
   cancelGate,
   clearAllGates,
   createGate,
@@ -108,6 +109,23 @@ export function useGateStream(notificationsEnabled: boolean) {
     }
   }, []);
 
+  const bulkDecideGates = useCallback(async (ids: string[], input: ResolveGateInput) => {
+    try {
+      const updated = await bulkResolveGates(ids, input);
+      setGates((prev) => {
+        let next = prev;
+        for (const g of updated) {
+          next = upsertGate(next, g);
+        }
+        return next;
+      });
+      return updated;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) setAuthRequired(true);
+      throw err;
+    }
+  }, []);
+
   const abortGate = useCallback(async (id: string) => {
     try {
       const gate = await cancelGate(id);
@@ -137,6 +155,7 @@ export function useGateStream(notificationsEnabled: boolean) {
     reload: load,
     submitGate,
     decideGate,
+    bulkDecideGates,
     abortGate,
     clearGates,
   };

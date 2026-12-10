@@ -69,6 +69,16 @@ export async function resolveGate(id: string, input: ResolveGateInput): Promise<
   return data.gate;
 }
 
+export async function bulkResolveGates(ids: string[], input: ResolveGateInput): Promise<Gate[]> {
+  const res = await fetch('/api/gates/bulk-resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ ids, ...input }),
+  });
+  const data = await parseJson<{ gates: Gate[] }>(res);
+  return data.gates;
+}
+
 export async function cancelGate(id: string): Promise<Gate> {
   const res = await fetch(`/api/gates/${encodeURIComponent(id)}/cancel`, {
     method: 'POST',

@@ -82,4 +82,23 @@ describe('Checkpoint API server', () => {
       .send({ title: 'Test gate' });
     expect(auth.status).toBe(201);
   });
+
+  it('supports bulk-resolve across multiple pending gates', async () => {
+    const app = createApiApp({ dataFile: makeTempDataFile() });
+
+    const g1 = await request(app).post('/api/gates').send({ title: 'Gate 1', risk: 'low' });
+    const g2 = await request(app).post('/api/gates').send({ title: 'Gate 2', risk: 'low' });
+
+    const bulk = await request(app)
+      .post('/api/gates/bulk-resolve')
+      .send({
+        ids: [g1.body.gate.id, g2.body.gate.id],
+        decision: 'approved',
+        reply: 'Batch approved',
+      });
+
+    expect(bulk.status).toBe(200);
+    expect(bulk.body.count).toBe(2);
+    expect(bulk.body.gates.every((g: { status: string }) => g.status === 'approved')).toBe(true);
+  });
 });

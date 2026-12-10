@@ -2,17 +2,19 @@ import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
+  CheckCheck,
   Command,
   History,
   Inbox,
   Moon,
+  Search,
   ShieldCheck,
   Sparkles,
   Sun,
   Terminal,
   Trash2,
 } from 'lucide-react';
-import type { CheckpointTab } from './types';
+import type { CheckpointTab, GateRisk } from './types';
 import { useGateStream } from './hooks/useGateStream';
 import { RISK_META } from './lib/status';
 import { buildGatesMarkdown, triggerDownload } from './lib/gateClient';
@@ -48,6 +50,7 @@ export default function App() {
     reload,
     submitGate,
     decideGate,
+    bulkDecideGates,
     clearGates,
   } = useGateStream(notificationsEnabled);
 
@@ -57,6 +60,10 @@ export default function App() {
   );
   const [focusedIdx, setFocusedIdx] = useState(-1);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [riskFilter, setRiskFilter] = useState<'all' | GateRisk>('all');
+  const [agentFilter, setAgentFilter] = useState('all');
+  const [channelFilter, setChannelFilter] = useState('all');
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     const onHash = () => setTab(parseTabFromHash());
@@ -101,6 +108,35 @@ export default function App() {
       });
   }, [gates]);
 
+  const pendingAgents = useMemo(
+    () => Array.from(new Set(pendingGates.map((g) => g.agent))).sort(),
+    [pendingGates]
+  );
+
+  const pendingChannels = useMemo(
+    () => Array.from(new Set(pendingGates.map((g) => g.channel))).sort(),
+    [pendingGates]
+  );
+
+  const filteredPendingGates = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return pendingGates.filter((g) => {
+      if (riskFilter !== 'all' && g.risk !== riskFilter) return false;
+      if (agentFilter !== 'all' && g.agent !== agentFilter) return false;
+      if (channelFilter !== 'all' && g.channel !== channelFilter) return false;
+      if (q) {
+        const hay = `${g.title} ${g.prompt} ${g.command || ''} ${g.agent} ${g.channel}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [pendingGates, riskFilter, agentFilter, channelFilter, search]);
+
+  const lowRiskPendingIds = useMemo(
+    () => pendingGates.filter((g) => g.risk === 'low').map((g) => g.id),
+    [pendingGates]
+  );
+
   const resolvedGates = useMemo(
     () => gates.filter((g) => g.status !== 'pending'),
     [gates]
@@ -115,21 +151,21 @@ export default function App() {
       }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (tab !== 'inbox' || pendingGates.length === 0) return;
+      if (tab !== 'inbox' || filteredPendingGates.length === 0) return;
 
       if (e.key === 'j') {
-        setFocusedIdx((i) => Math.min(pendingGates.length - 1, i + 1));
+        setFocusedIdx((i) => Math.min(filteredPendingGates.length - 1, i + 1));
       } else if (e.key === 'k') {
         setFocusedIdx((i) => Math.max(0, i - 1));
-      } else if (e.key === 'a' && focusedIdx >= 0 && pendingGates[focusedIdx]) {
-        void decideGate(pendingGates[focusedIdx].id, { decision: 'approved' });
-      } else if (e.key === 'r' && focusedIdx >= 0 && pendingGates[focusedIdx]) {
-        void decideGate(pendingGates[focusedIdx].id, { decision: 'rejected' });
+      } else if (e.key === 'a' && focusedIdx >= 0 && filteredPendingGates[focusedIdx]) {
+        void decideGate(filteredPendingGates[focusedIdx].id, { decision: 'approved' });
+      } else if (e.key === 'r' && focusedIdx >= 0 && filteredPendingGates[focusedIdx]) {
+        void decideGate(filteredPendingGates[focusedIdx].id, { decision: 'rejected' });
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [decideGate, focusedIdx, pendingGates, tab]);
+  }, [decideGate, filteredPendingGates, focusedIdx, tab]);
 
   const commandItems: CommandItem[] = [
     { id: 'tab-inbox', label: 'Go to Pending Inbox', hint: '#/inbox', onSelect: () => navigateTab('inbox') },
@@ -244,21 +280,87 @@ export default function App() {
                 </p>
               </div>
 
-              {gates.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (window.confirm('Clear all gates from Checkpoint?')) {
-                      void clearGates();
+              <div className="flex flex-wrap items-center gap-2">
+                {lowRiskPendingIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void bulkDecideGates(lowRiskPendingIds, {
+                        decision: 'approved',
+                        reply: 'Batch approved low-risk gates',
+                      })
                     }
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs text-rose-600 hover:text-rose-700 dark:text-rose-400 cursor-pointer"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Clear All
-                </button>
-              )}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 cursor-pointer"
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    Approve Low-Risk ({lowRiskPendingIds.length})
+                  </button>
+                )}
+
+                {gates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('Clear all gates from Checkpoint?')) {
+                        void clearGates();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs text-rose-600 hover:text-rose-700 dark:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear All
+                  </button>
+                )}
+              </div>
             </div>
+
+            {pendingGates.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="relative min-w-[180px] flex-1">
+                  <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-slate-400" />
+                  <input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Filter pending gates..."
+                    className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                </div>
+
+                <select
+                  value={riskFilter}
+                  onChange={(e) => setRiskFilter(e.target.value as 'all' | GateRisk)}
+                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="all">All risks</option>
+                  <option value="critical">Critical</option>
+                  <option value="high">High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                </select>
+
+                <select
+                  value={agentFilter}
+                  onChange={(e) => setAgentFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="all">All agents</option>
+                  {pendingAgents.map((a) => (
+                    <option key={a} value={a}>{a}</option>
+                  ))}
+                </select>
+
+                <select
+                  value={channelFilter}
+                  onChange={(e) => setChannelFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="all">All channels</option>
+                  {pendingChannels.map((c) => (
+                    <option key={c} value={c}>#{c}</option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {loading ? (
               <div className="py-12 text-center text-sm text-slate-500">Loading Checkpoint inbox...</div>
@@ -290,14 +392,20 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-3">
-                {pendingGates.map((gate, i) => (
-                  <GateCard
-                    key={gate.id}
-                    gate={gate}
-                    focused={i === focusedIdx}
-                    onResolve={decideGate}
-                  />
-                ))}
+                {filteredPendingGates.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/50">
+                    No pending gates match your current filters.
+                  </div>
+                ) : (
+                  filteredPendingGates.map((gate, i) => (
+                    <GateCard
+                      key={gate.id}
+                      gate={gate}
+                      focused={i === focusedIdx}
+                      onResolve={decideGate}
+                    />
+                  ))
+                )}
               </div>
             )}
           </div>

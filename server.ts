@@ -106,6 +106,8 @@ export function createApiApp(options: ApiAppOptions = {}) {
   app.use(express.json({ limit: '1mb' }));
 
   const sseClients = new Set<Response>();
+  const sseRingBuffer: Array<{ id: number; frame: string }> = [];
+  let sseSeq = 0;
   const waiters = new Map<string, Set<(gate: Gate) => void>>();
   let gates: Gate[] = [];
 
@@ -133,10 +135,15 @@ export function createApiApp(options: ApiAppOptions = {}) {
   }
 
   function broadcast(event: string, data: unknown) {
-    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    sseSeq += 1;
+    const frame = `id: ${sseSeq}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    sseRingBuffer.push({ id: sseSeq, frame });
+    if (sseRingBuffer.length > 200) {
+      sseRingBuffer.shift();
+    }
     for (const res of sseClients) {
       try {
-        res.write(payload);
+        res.write(frame);
       } catch {
         sseClients.delete(res);
       }
@@ -249,6 +256,18 @@ export function createApiApp(options: ApiAppOptions = {}) {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
     res.write(': connected\n\n');
+
+    const rawLastId =
+      (typeof req.headers['last-event-id'] === 'string' ? req.headers['last-event-id'] : '') ||
+      (typeof req.query.lastEventId === 'string' ? req.query.lastEventId : '');
+    const lastId = Number(rawLastId);
+    if (Number.isFinite(lastId) && lastId > 0) {
+      for (const entry of sseRingBuffer) {
+        if (entry.id > lastId) {
+          res.write(entry.frame);
+        }
+      }
+    }
 
     sseClients.add(res);
     const heartbeat = setInterval(() => {
@@ -427,6 +446,48 @@ export function createApiApp(options: ApiAppOptions = {}) {
     void mirrorToRelay(resolved, 'resolved');
 
     res.json({ gate: resolved });
+  });
+
+  app.post('/api/gates/bulk-resolve', requireAuth, (req, res) => {
+    sweepExpiredGates();
+    const { ids, decision, reply, resolved_by } = req.body as {
+      ids?: string[];
+      decision?: GateDecision;
+      reply?: string;
+      resolved_by?: string;
+    };
+
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: '`ids` must be a non-empty array.' });
+    }
+    if (!VALID_DECISIONS.has(decision as GateDecision)) {
+      return res.status(400).json({ error: '`decision` must be approved, rejected, or replied.' });
+    }
+
+    const idSet = new Set(ids);
+    const resolvedList: Gate[] = [];
+    const nowIso = new Date().toISOString();
+    const safeReply = reply ? sanitizeText(reply, 2000) : undefined;
+    const safeBy = resolved_by ? sanitizeText(resolved_by, 120) : 'Human';
+
+    gates = gates.map((g) => {
+      if (!idSet.has(g.id) || g.status !== 'pending') return g;
+      const next: Gate = {
+        ...g,
+        status: decision as GateDecision,
+        reply: safeReply,
+        resolved_by: safeBy,
+        resolved_at: nowIso,
+      };
+      resolvedList.push(next);
+      broadcast('gate:resolved', next);
+      notifyWaiters(next);
+      void mirrorToRelay(next, 'resolved');
+      return next;
+    });
+
+    if (resolvedList.length > 0) saveGates();
+    res.json({ gates: resolvedList, count: resolvedList.length });
   });
 
   app.post('/api/gates/:id/cancel', requireAuth, (req, res) => {
